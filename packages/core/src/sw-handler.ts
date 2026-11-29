@@ -2,6 +2,7 @@ import type { DecodedImage } from './decoder'
 import type { EncodeOptions } from './encoder'
 import { cacheKey, parseModifiers, stripProviderParams } from './router'
 import { createSlotQueue } from './slot-queue'
+import { isTiff } from './detect-tiff'
 import { TranscodeUnavailableError, type TranscodeRequest, type TranscodeResult } from './transcode-protocol'
 
 /** How many transcodes (download + decode + encode) may run at once. */
@@ -69,8 +70,9 @@ interface Job {
   /** Set synchronously when `result` settles. */
   done?: { outcome: Outcome } | { error: unknown }
   /**
-   * Resolves once the upstream answered 200 (the job will produce WebP or fail
-   * in decode/encode) or `result` settled, whichever comes first. Never rejects.
+   * Resolves once the upstream answered 200 (the job will produce WebP, pass a
+   * non-TIFF body through, or fail in decode/encode) or `result` settled,
+   * whichever comes first. Never rejects.
    */
   ready: Promise<void>
   /** Never rejects; settles once the result is cached (or the job failed). */
@@ -169,6 +171,18 @@ export function createTiffHandler(deps: TiffHandlerDeps): TiffHandler {
         }
         markReady()
         const buffer = await res.arrayBuffer()
+        // Anything that is not a TIFF (say a PNG or a PDF under a .tif URL) is
+        // not transcoded: its bytes go into the committed response as they are,
+        // and are not cached.
+        if (!isTiff(buffer)) {
+          return {
+            kind: 'upstream',
+            status: res.status,
+            statusText: res.statusText,
+            headers: [...res.headers],
+            body: buffer,
+          }
+        }
         job.phase = 'processing'
         const { targetWidth, targetHeight, quality } = parseModifiers(url, prefix)
         const opts = {
@@ -296,16 +310,15 @@ export function createTiffHandler(deps: TiffHandlerDeps): TiffHandler {
 
     // The upstream answered 200 and the transcode is still running: commit to a
     // WebP response now, so the page can cancel it through the body stream while
-    // we download, decode and encode. A later failure errors the stream (the
-    // <img> fires `error`); there is no passthrough fallback past this point.
+    // we download, decode and encode. A body that turns out not to be a TIFF is
+    // streamed as is under these headers; an <img> sniffs the format from the
+    // bytes. A later failure errors the stream (the <img> fires `error`); there
+    // is no passthrough fallback past this point.
     let closed = false
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         job.result
-          .then((outcome) => {
-            if (outcome.kind !== 'webp') throw new Error(`unexpected outcome ${outcome.kind}`)
-            return outcome.blob.arrayBuffer()
-          })
+          .then((outcome) => (outcome.kind === 'webp' ? outcome.blob.arrayBuffer() : outcome.body))
           .then(
             (bytes) => {
               if (closed) return

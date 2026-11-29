@@ -76,6 +76,7 @@ function setup(
   const remoteCalls: RemoteCall[] = []
   const fetchCalls: FetchCall[] = []
   const decodeCalls: Deferred<DecodedImage>[] = []
+  const decodeBuffers: ArrayBuffer[] = []
   const encodeCalls: { opts: EncodeOptions; d: Deferred<Blob> }[] = []
   const store = new Map<string, Response>()
   const puts: string[] = []
@@ -113,7 +114,8 @@ function setup(
       return d.promise
     },
     openCache: async () => cache,
-    decode: () => {
+    decode: (buffer) => {
+      decodeBuffers.push(buffer)
       if (opts.autoDecode) return Promise.resolve(image)
       const d = deferred<DecodedImage>()
       decodeCalls.push(d)
@@ -163,6 +165,7 @@ function setup(
     remoteCalls,
     fetchCalls,
     decodeCalls,
+    decodeBuffers,
     encodeCalls,
     store,
     puts,
@@ -274,6 +277,59 @@ describe('createTiffHandler: basic paths', () => {
     expect(h.fetchCalls).toHaveLength(1)
     expect(h.decodeCalls).toHaveLength(0)
     expect(h.puts).toHaveLength(0)
+  })
+
+  it.each([
+    ['PNG', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+    ['JPEG', [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]],
+    ['PDF', [...new TextEncoder().encode('%PDF-1.7\n')]],
+    ['empty', []],
+    ['short', [0x49, 0x49]],
+  ])('streams a non-TIFF body (%s) as is, without decoding or caching', async (_name, bytes) => {
+    const h = setup()
+    const r = h.request(tif('a'))
+    await flush()
+    h.fetchCalls[0]!.d.resolve(new Response(new Uint8Array(bytes), { headers: { 'Content-Type': 'image/png' } }))
+    const res = await r.response
+    expect(res.status).toBe(200)
+    // Committed before the body was read; an <img> sniffs the real format.
+    expect(res.headers.get('Content-Type')).toBe('image/webp')
+    expect([...new Uint8Array(await res.arrayBuffer())]).toEqual(bytes)
+    await Promise.all(r.extended)
+    expect(h.fetchCalls).toHaveLength(1)
+    expect(h.decodeCalls).toHaveLength(0)
+    expect(h.puts).toHaveLength(0)
+    expect(h.warn).not.toHaveBeenCalled()
+  })
+
+  it('gives each request of a shared non-TIFF body its own readable body', async () => {
+    const h = setup()
+    const a = h.request(tif('a'))
+    const b = h.request(tif('a'))
+    await flush()
+    h.fetchCalls[0]!.d.resolve(new Response('%PDF-1.7'))
+    const [ra, rb] = await Promise.all([a.response, b.response])
+    expect(await ra.text()).toBe('%PDF-1.7')
+    expect(await rb.text()).toBe('%PDF-1.7')
+    expect(h.fetchCalls).toHaveLength(1)
+  })
+
+  it.each([
+    ['little-endian TIFF', [0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0, 0, 0]],
+    ['big-endian TIFF', [0x4d, 0x4d, 0x00, 0x2a, 0, 0, 0, 8, 0, 0]],
+    ['little-endian BigTIFF', [0x49, 0x49, 0x2b, 0x00, 8, 0, 0, 0]],
+    ['big-endian BigTIFF', [0x4d, 0x4d, 0x00, 0x2b, 0, 8, 0, 0]],
+  ])('transcodes a %s, handing the decoder every byte', async (_name, bytes) => {
+    const h = setup()
+    const r = h.request(tif('a'))
+    await flush()
+    h.fetchCalls[0]!.d.resolve(new Response(new Uint8Array(bytes)))
+    const res = await r.response
+    expect(res.headers.get('Content-Type')).toBe('image/webp')
+    const text = res.text()
+    await completeJobAfterFetch(h)
+    expect([...new Uint8Array(h.decodeBuffers[0]!)]).toEqual(bytes)
+    expect(await text).toBe('webp')
   })
 
   it('commits a streamed WebP response as soon as the upstream answers 200', async () => {
