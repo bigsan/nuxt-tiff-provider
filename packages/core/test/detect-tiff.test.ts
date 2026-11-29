@@ -17,8 +17,8 @@ function tiffWithTags(...tags: number[]): Uint8Array {
 }
 
 describe('isTiff', () => {
-  it('accepts the TIFF samples', () => {
-    const dir = join(__dirname, '../../../playground/public/samples')
+  it('accepts the TIFF fixtures', () => {
+    const dir = join(__dirname, 'fixtures')
     const files = readdirSync(dir).filter((f) => f.endsWith('.tif'))
     expect(files.length).toBeGreaterThan(0)
     for (const f of files) expect(isTiff(readFileSync(join(dir, f))), f).toBe(true)
