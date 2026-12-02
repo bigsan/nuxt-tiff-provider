@@ -78,7 +78,15 @@ function detectTiff(bytes: Uint8Array): TiffExt | undefined {
   return undefined
 }
 
-/** True when file-type would report `image/tiff` for these bytes. */
+/**
+ * True when file-type would report a TIFF-based type for these bytes: `image/tiff`
+ * or one of the raw formats it tells apart by their tags (DNG, ARW, CR2, NEF).
+ *
+ * The raw formats count as TIFF on purpose. file-type's tag checks also match
+ * plain TIFFs: tag 50341, which it reads as ARW, is PrintIM, written by many
+ * scanners and cameras. Those files decode fine, so they go to the decoder; one
+ * that does not decode fails there as any broken TIFF does.
+ */
 export function isTiff(input: ArrayBuffer | Uint8Array): boolean {
-  return detectTiff(input instanceof Uint8Array ? input : new Uint8Array(input)) === 'tif'
+  return detectTiff(input instanceof Uint8Array ? input : new Uint8Array(input)) !== undefined
 }

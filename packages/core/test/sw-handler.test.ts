@@ -319,6 +319,8 @@ describe('createTiffHandler: basic paths', () => {
     ['big-endian TIFF', [0x4d, 0x4d, 0x00, 0x2a, 0, 0, 0, 8, 0, 0]],
     ['little-endian BigTIFF', [0x49, 0x49, 0x2b, 0x00, 8, 0, 0, 0]],
     ['big-endian BigTIFF', [0x4d, 0x4d, 0x00, 0x2b, 0, 8, 0, 0]],
+    // One IFD entry with tag 50341 (PrintIM), which file-type reads as ARW.
+    ['TIFF with a PrintIM tag', [0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0, 1, 0, 0xa5, 0xc4, 7, 0, 4, 0, 0, 0, 0, 0, 0, 0]],
   ])('transcodes a %s, handing the decoder every byte', async (_name, bytes) => {
     const h = setup()
     const r = h.request(tif('a'))

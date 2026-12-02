@@ -48,19 +48,20 @@ describe('isTiff', () => {
     expect(isTiff(b)).toBe(false)
   })
 
+  // file-type reports these as their own types, but they are TIFFs to the
+  // decoder: tag 50341 (read as ARW) is PrintIM, common in plain TIFFs.
   it.each([
     ['DNG (tag 50706)', tiffWithTags(256, 50_706)],
-    ['ARW (tag 50341)', tiffWithTags(256, 50_341)],
-  ])('rejects %s, which file-type reports as its own type', (_name, b) => {
-    expect(isTiff(b)).toBe(false)
-    expect(isTiff(tiffWithTags(256, 257))).toBe(true)
+    ['PrintIM, which file-type reads as ARW (tag 50341)', tiffWithTags(256, 50_341)],
+  ])('accepts a TIFF with %s', (_name, b) => {
+    expect(isTiff(b)).toBe(true)
   })
 
-  it('rejects CR2 and NEF headers', () => {
+  it('accepts CR2 and NEF headers', () => {
     const cr2 = bytes(0x49, 0x49, 0x2a, 0x00, 16, 0, 0, 0, 0x43, 0x52, 2, 0, 0, 0, 0, 0, 0, 0)
     const nef = bytes(0x4d, 0x4d, 0x00, 0x2a, 0, 0, 0, 8, 0x00, 0x1c, 0x00, 0xfe, 0, 0)
-    expect(isTiff(cr2)).toBe(false)
-    expect(isTiff(nef)).toBe(false)
+    expect(isTiff(cr2)).toBe(true)
+    expect(isTiff(nef)).toBe(true)
   })
 
   it('reads a subarray from its own offset', () => {
